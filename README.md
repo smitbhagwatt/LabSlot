@@ -88,20 +88,156 @@ Errors include a machine-readable `code` and a human-readable `message`. Expect 
 
 ## Verification
 
+### Automated testing
+
+Run the backend tests and code quality checks independently.
+
+```sh
+npm test
+npm run lint
+```
+
+For the complete verification workflow, including the production build and browser tests, run the following commands.
+
 ```sh
 npm run check
 npx playwright install chromium
 npm run test:ui
 ```
 
-- `npm run check` runs ESLint, the Node test runner with Supertest, and a production build. The 11 tests cover IST boundaries, repeated seeding, rejected inputs, conflicting writes, independent slots, cancellation, rebooking and persistence across Express app instances.
-- The three Playwright tests cover a complete booking cycle, a conflict across two tabs, and mobile interaction with keyboard dismissal and network recovery. The browser suite starts its own isolated demo on port 3101. A system Chromium executable can be selected with `CHROMIUM_PATH`.
-- The test suites start disposable MongoDB instances. They do not use the persistent database URI. The simultaneous-write test checks both HTTP status codes **and** the database record count.
+### Test results
 
-## Limitations
+| Test category | Result |
+| --- | --- |
+| Backend automated tests | 14/14 passed |
+| ESLint | No reported issues |
+| Playwright browser tests | 3/3 passed during development |
+| Manual booking workflow | Passed |
+| Double-booking prevention | Passed |
+| Cancellation and rebooking | Passed |
 
-This is a local coordinator tool. Anyone with access to the running app can change reservations. It has no accounts, roles or audit of the person taking an action. Use sample team names. Other tabs see changes after refresh or a write, with no live push. The grid has fixed hours and no holiday calendar. Variable-length reservations would need a different overlap rule.
+The backend tests cover the following scenarios.
 
-## AI development
+- Equipment seeding and database consistency
+- Date validation and IST timezone boundaries
+- Booking creation and persistence
+- Invalid inputs and malformed requests
+- Simultaneous booking requests
+- Cancellation and rebooking
+- Team name validation, including minimum and maximum lengths, punctuation and control characters
 
-OpenAI Codex assisted with the application design, client and server implementation, automated tests and documentation. The tests above are reproducible checks of the resulting behaviour. The Code0 VS Code extension has not yet been used in this revision.
+The test suites use disposable MongoDB instances to keep test data separate from persistent application data.
+
+The simultaneous booking test verifies that two competing requests produce one successful response (201), one conflict response (409) and exactly one confirmed database record.
+
+### Manual testing
+
+I tested the booking workflow using two browser windows. Both windows initially displayed the same available equipment slot. After confirming a reservation in the first window, I attempted to reserve the same slot in the second window.
+
+The application displayed a conflict message and refreshed the available hours. I then cancelled the original reservation, verified that it appeared in the cancellation history and successfully reserved the released slot for another team.
+
+I also verified that reservations remained visible after refreshing the browser and tested invalid team names through the booking form.
+
+## Known limitations
+
+- The application assumes a trusted lab coordinator environment. Authentication and role-based permissions are outside the current scope.
+- Schedule changes become visible after refreshing or completing a booking operation. Live updates across browser tabs are not implemented.
+- Equipment reservations use fixed one-hour intervals.
+- The demo database is temporary and resets when the demo server stops. Persistent MongoDB configuration is available through the setup instructions above.
+- The built-in lab schedule follows IST and does not account for holidays or equipment maintenance periods.
+- On my Windows machine, Application Control blocked Rollup's native binary during the frontend build. I tested the application locally using a frontend build generated from the same source in a separate environment.
+
+## AI-assisted development
+
+I used OpenAI Codex during the initial development of LabSlot for application design, frontend and backend implementation, testing and documentation.
+
+I subsequently used the Code0 VS Code extension to investigate the implementation, review database behaviour, analyse validation rules and extend automated test coverage.
+
+The following activities describe how I used Code0 and independently verified its suggestions.
+
+### 1. Understanding the application architecture
+
+**Task**
+
+Trace the complete booking workflow and understand how the React frontend communicates with the Express backend and MongoDB.
+
+**How Code0 helped**
+
+Code0 identified the main application files, API endpoints, React components and database models. It explained the flow of a reservation from form submission to database storage.
+
+**Independent verification**
+
+I compared its explanation with the implementation in `client/src/api.js`, `server/src/app.js` and `server/src/bookings.js`.
+
+Code0 initially described the communication as HTTP over WebSocket. Reviewing the API implementation confirmed that the application uses standard HTTP requests through the Fetch API. I also identified the health endpoint that was missing from its initial explanation.
+
+**Outcome**
+
+I established a clearer understanding of the application architecture and corrected inaccuracies in the generated explanation.
+
+### 2. Reviewing double-booking prevention
+
+**Task**
+
+Understand how the application prevents multiple teams from reserving the same equipment at the same time.
+
+**How Code0 helped**
+
+Code0 explained the compound unique index, the partial filter applied to confirmed reservations and MongoDB duplicate key error handling.
+
+**Independent verification**
+
+I reviewed the booking model and tested competing reservations using two browser windows. I also ran the automated concurrency test, which verifies the HTTP responses and the number of confirmed records in MongoDB.
+
+**Outcome**
+
+I confirmed that the database enforces reservation uniqueness and that conflicting requests receive an HTTP 409 response. I also verified that cancelling a reservation releases the slot while preserving its history.
+
+### 3. Investigating input validation
+
+**Task**
+
+Investigate team name restrictions and compare frontend, backend and database validation.
+
+**How Code0 helped**
+
+Code0 identified the validation rules in the booking form, API and Mongoose schema. It also highlighted differences in control character handling and gaps in positive test coverage.
+
+**Independent verification**
+
+I manually tested empty names, whitespace-only inputs, short names and long inputs. I reviewed the implementation to confirm the 2–40 character limit and checked that the frontend trims team names before submission.
+
+**Outcome**
+
+The investigation clarified the existing validation behaviour and identified additional test cases for valid punctuation, boundary lengths and embedded tab characters.
+
+### 4. Extending automated test coverage
+
+**Task**
+
+Add three automated backend tests covering team name validation.
+
+**How Code0 helped**
+
+Code0 proposed and implemented additional tests in `server/test/api.test.js` using the existing Supertest and MongoDB testing setup.
+
+**Independent verification**
+
+During review, I identified several issues in the initial proposal.
+
+- It used `assert.notNull()`, which is unavailable in Node's strict assertion module.
+- It used a one-character name for the two-character minimum boundary test.
+- It omitted verification of the `INVALID_TEAM` error code.
+- It repeated booking fields already supplied by the existing test helper.
+
+I requested corrections, reviewed the revised implementation and approved the changes.
+
+I then independently executed `npm test` and `npm run lint` on my local machine.
+
+**Outcome**
+
+The backend test suite increased from 11 to 14 tests. All 14 tests passed, and ESLint reported no issues.
+
+### Development takeaway
+
+The most useful part of working with Code0 was identifying gaps in test coverage and reviewing the reasoning behind existing implementation decisions. Reviewing its generated code also demonstrated why suggestions need to be checked against the actual project dependencies, validation rules and expected behaviour before being accepted.

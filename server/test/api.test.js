@@ -116,3 +116,27 @@ test('only a future reservation can be cancelled', async () => {
   await cancel(new mongoose.Types.ObjectId().toString()).expect(404);
   assert.equal((await Booking.findById(body._id)).status, 'confirmed');
 });
+
+test('valid team name with spaces and punctuation is accepted', async () => {
+  const { body } = await post({ teamName: 'Team Atlas-01' }).expect(201);
+  assert.equal(body.teamName, 'Team Atlas-01');
+  const booking = await Booking.findById(body._id);
+  assert.ok(booking);
+  assert.equal(booking.teamName, 'Team Atlas-01');
+});
+
+test('team names at the minimum and maximum boundaries are accepted', async () => {
+  await post({ teamName: 'AB' }).expect(201);
+  const maxName = 'A'.repeat(40);
+  await post({ teamName: maxName, equipmentId: secondDevice }).expect(201);
+  const bookings = await Booking.find({ teamName: { $in: ['AB', maxName] } });
+  assert.equal(bookings.length, 2);
+  assert.ok(bookings.some(booking => booking.teamName === 'AB'));
+  assert.ok(bookings.some(booking => booking.teamName === maxName));
+});
+
+test('team name with embedded tab character is rejected', async () => {
+  const response = await post({ teamName: 'Team\tName' }).expect(400);
+  assert.equal(response.body.code, 'INVALID_TEAM');
+  assert.equal(await Booking.countDocuments(), 0);
+});
